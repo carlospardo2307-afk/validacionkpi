@@ -104,7 +104,7 @@ with st.sidebar:
     st.caption(f"Umbrales: {ref_nombre}")
 
 st.title(f"Validación de KPIs {TECNOLOGIAS[tec][0]}")
-st.caption("Versión 2026-12-04f · evaluación con valores reales hora a hora del informe")
+st.caption("Versión 2026-12-04h · valores reales hora a hora · excluir horas por evento")
 
 tipo_ref = kv.tipo_referencia(ref)
 claves_ref = kv.claves_referencia(ref)
@@ -152,10 +152,22 @@ with st.sidebar:
     rtwp_madrugada = st.checkbox("RTWP solo de 2 a 4 h", value=True,
                                  help="Criterio de la hoja Graficos: RTWP <= -92 dBm (2 am a 4 am). "
                                       "Las antenas con valor 0 (no instaladas) se ignoran.")
+    _ini, _fin = pd.Timestamp(rango[0]), pd.Timestamp(rango[1]) + pd.Timedelta(days=1)
+    _t = datos[kv.COL_TIEMPO]
+    horas_periodo = sorted(_t[(_t >= _ini) & (_t < _fin)].dropna().unique())
+    horas_excluidas = st.multiselect(
+        "Excluir horas (eventos conocidos)", horas_periodo,
+        format_func=lambda h: f"{pd.Timestamp(h):%d/%m/%Y %H:%M}",
+        help="Horas con mantenimiento, cortes u otros eventos conocidos. Se quitan de la evaluación, "
+             "de las gráficas y del reporte para todas las celdas y KPIs.")
 
 inicio = pd.Timestamp(rango[0])
 fin = pd.Timestamp(rango[1]) + pd.Timedelta(days=1)
 filtro = datos[datos[kv.COL_SITIO].astype(str).isin(sel_sitios) & datos["Banda"].isin(sel_bandas)]
+if horas_excluidas:
+    filtro = filtro[~filtro[kv.COL_TIEMPO].isin(pd.to_datetime(horas_excluidas))]
+    st.info("Horas excluidas por evento conocido: " +
+            ", ".join(f"{pd.Timestamp(h):%d/%m/%Y %H:%M}" for h in horas_excluidas))
 horas_rtwp = (2, 4) if rtwp_madrugada else None
 res = kv.evaluar(filtro, ref, bloque, inicio, fin, horas_rtwp, agregacion)
 if res.empty:
@@ -207,7 +219,7 @@ with t_mat:
         txt = f"{ICONO.get(x.estado, '')} {fmt(x.valor, x.umbral, x.estado)}"
         if x.estado == "NO PASA" and pd.notna(x.peor_hora):
             txt += f" · {x.peor_hora:%d/%m %H:%M}" if agregacion == "peor" else ""
-            txt += f" ({x.horas_fuera}h)" if x.horas_fuera else ""
+            txt += f" ({x.horas_fuera}/{x.horas} h fuera)" if x.horas_fuera else ""
         return txt
     texto = res.assign(t=[celda_txt(x) for x in res.itertuples()])
     mat_txt = texto.pivot_table(index="celda", columns="kpi", values="t", aggfunc="first").reindex(columns=orden_kpi)
@@ -216,7 +228,8 @@ with t_mat:
         lambda _: mat_est.map(lambda e: f"background-color:{FONDO.get(e, '#f1f1f1')};color:"
                                          f"{ROJO if e == 'NO PASA' else VERDE if e == 'PASA' else GRIS}"), axis=None)
     st.dataframe(estilo, width="stretch", height=min(38 * (len(mat_txt) + 1) + 4, 760))
-    st.caption(("Valor real de la peor hora del informe; en las fallas se indica fecha/hora de esa hora y (n h) horas fuera de umbral. "
+    st.caption(("Cada casilla muestra UNA sola hora: la peor hora real del período (no todas las horas). En las fallas: fecha/hora de esa hora "
+                "y (horas fuera / horas evaluadas); p. ej. (1/154 h fuera) = solo esa hora incumple, las demás cumplen. "
                 if agregacion == "peor" else "Promedio del período; (n h) = horas reales fuera de umbral. ") +
                "✓ pasa · ✕ no pasa · – sin datos en el período · ∅ la columna no está en el archivo. "
                f"Umbral aplicado: {COMO_UMBRAL}.")
@@ -381,7 +394,8 @@ with t_fal:
                 "horas": "Horas"})
     meta = {"Archivo": f_datos.name, "Hoja": hoja, "Referencia": ref_nombre, "Bloque de umbrales": bloque,
             "Desde": f"{inicio:%Y-%m-%d}", "Hasta": f"{fin - pd.Timedelta(days=1):%Y-%m-%d}",
-            "Valor por celda": agregacion, "RTWP 2-4 h": rtwp_madrugada, "Veredicto": ver,
+            "Valor por celda": agregacion, "RTWP 2-4 h": rtwp_madrugada,
+            "Horas excluidas": ", ".join(f"{pd.Timestamp(h):%d/%m/%Y %H:%M}" for h in horas_excluidas) or "ninguna", "Veredicto": ver,
             "Celdas": n_celdas, "Evaluaciones NO PASA": int(cont.get("NO PASA", 0))}
     st.download_button("⬇️ Descargar reporte Excel", kv.reporte_excel(res, kv.referencia_ancha(ref, bloque), meta),
                        file_name=f"validacion_kpis_{inicio:%Y%m%d}_{fin - pd.Timedelta(days=1):%Y%m%d}.xlsx",

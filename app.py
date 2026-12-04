@@ -67,6 +67,7 @@ except ValueError as e:
     st.stop()
 
 st.title("Validación de KPIs LTE")
+st.caption("Versión 2026-12-04 · incluye la pestaña «Gráficas por KPI»")
 if ref is None:
     st.warning("No hay referencia: cargue KPIs_LTE.xlsx en la barra lateral o guárdelo en referencia/KPIs_LTE.xlsx.")
     st.stop()
